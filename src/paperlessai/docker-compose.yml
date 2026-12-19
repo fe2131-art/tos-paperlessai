@@ -1,0 +1,67 @@
+# Paperless AI 4.11.0 TOS 7 Docker application (#981).
+# Bootcheck GREEN (wave143, chroot uid 1000, PASS 30/0):
+# T1/T1r/T2/T2r/T3 all pass; /health 200 (not_configured, version
+# 4.11.0), GET / 200, /api/session setupRequired true / setupCode
+# false, paperless-ai.db created and persistent across restart,
+# live-dir fallback on root-owned appdata with import of readable
+# legacy data (marker + seeded DB verified in live dir).
+# Official upstream image (clusterzx/paperless-ai on Docker Hub),
+# version-pinned to the 4.11.0 tag for amd64 and arm64 (verified from the
+# Docker Hub API 2026-12-20: amd64 134,379,910 B, arm64 127,019,760 B,
+# index digest sha256:f864b2e214fe2afa216fe249f6b90f8beb39536c5775be508048b9774dbfabce),
+# not latest. The image is bundled unmodified. Paperless AI is MIT
+# licensed (upstream LICENSE bundled verbatim as upstream-LICENSE.txt).
+# It is an AI document manager: auto-titles, tags and files documents,
+# OCR with local PaddleOCR (CPU), RAG chat over the archive, and a
+# built-in archive (upload, watch folders, IMAP mail, WebDAV) so it
+# runs standalone without Paperless-ngx. See
+# research/terramaster-apps-981.md for the full verification.
+# Non-root (1000:1000). The stock image runs as root only because the
+# Dockerfile has no USER directive; there is no entrypoint script, no
+# chown/su, and the server is a single `node dist/server/index.js`
+# process on port 3000. All writes go under /app/data (SQLite DBs,
+# library, models, office converter, folders, backups). This package
+# therefore keeps the stock CMD and only wraps it: probe /app/data
+# for writability and fall back to a live dir under /tmp
+# (D18 pattern: review-lab appdata may be root-owned), importing
+# readable existing data first. PAPERLESS_AI_ARCHIVE=builtin pins the
+# built-in archive (no external Paperless-ngx needed); the AI provider
+# is configured by the user in the setup wizard / settings, so no API
+# key is shipped and no setup code is required. /scans is a TOS
+# appdata subdirectory (watch folder), not a host share.
+# CONFIRMED by source reading (not yet by bootcheck): (1) no USER
+# directive, CMD is plain node; (2) /health is public and returns 200
+# even before setup; (3) the image HEALTHCHECK uses node fetch
+# (no curl in node:22-bookworm-slim), so the TOS healthcheck does the
+# same; (4) telemetry off by default (ORT_DISABLE_TELEMETRY=1,
+# HF_HUB_DISABLE_TELEMETRY=1); (5) Office conversion is off by
+# default and downloads LibreOffice only when the user enables it.
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: clusterzx/paperless-ai:4.11.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/app/data
+      - /Volume1/DockerAppData/__APP_ID__/scans:/scans
+    ports:
+      - "19596:3000"
+    environment:
+      - PAPERLESS_AI_ARCHIVE=builtin
+      - PAPERLESS_AI_PORT=3000
+      - TZ=Asia/Tokyo
+    entrypoint: ["/bin/sh", "-c", "set -e; export HOME=/tmp; D=/app/data; AV=/tmp/paperlessai-live; if touch \"$$D/.plai-write-test\" 2>/dev/null; then rm -f \"$$D/.plai-write-test\"; else echo \"[wrapper] $$D not writable, using live dir\"; mkdir -p \"$$AV/data\"; if [ -d \"$$D\" ]; then cp -a \"$$D/.\" \"$$AV/data/\" 2>/dev/null || true; chmod -R u+w \"$$AV/data\" 2>/dev/null || true; fi; D=\"$$AV/data\"; fi; mkdir -p \"$$D\"; export PAPERLESS_AI_DATA_DIR=\"$$D\"; export PAPERLESS_AI_ARCHIVE=builtin; export PAPERLESS_AI_PORT=3000; cd /app; exec node dist/server/index.js"]
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19596
+    protocol: http
